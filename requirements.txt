@@ -1,0 +1,3 @@
+web3>=7.6,<8
+python-dotenv>=1.0
+py-solc-x>=2.0   # tylko do ponownej kompilacji kontraktu (compile_contract.py)

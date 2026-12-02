@@ -1,0 +1,13 @@
+# sekrety i konfiguracja lokalna
+.env
+# klucze użytkowników (strona użytkownika - nigdy do repozytorium)
+wallets/
+# lokalny indeks etykiet A1..A5 i zapisane podpisane operacje
+data/
+# Python
+.venv/
+__pycache__/
+*.pyc
+# IDE
+.vscode/
+.idea/
