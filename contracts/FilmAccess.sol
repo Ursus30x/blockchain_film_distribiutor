@@ -7,12 +7,23 @@ pragma solidity ^0.8.28;
 ///         więc dowolny "relayer" może je wysłać, ale nie może ich sfałszować.
 contract FilmAccess {
     enum Status { NONE, ACTIVE, REDEEMED }
+    enum OpType { ISSUE, TRANSFER, REDEEM }
 
     struct Ticket {
         address owner;
         Status status;
         uint64 nonce; // licznik operacji podpisanych dla tego biletu (ochrona przed replay)
         string film;
+    }
+
+    struct Op {
+        OpType opType;
+        bytes16 assetId;
+        address from; // poprzedni właściciel (0x0 dla ISSUE)
+        address to; // nowy właściciel (0x0 dla REDEEM)
+        bytes32 opId; // unikalny identyfikator operacji
+        uint64 blockNumber;
+        uint64 timestamp;
     }
 
     address public immutable issuer;
@@ -23,6 +34,7 @@ contract FilmAccess {
     bytes32 public constant REDEEM_TYPEHASH = keccak256("Redeem(bytes16 assetId,uint64 nonce)");
 
     mapping(bytes16 => Ticket) private tickets;
+    mapping(bytes16 => Op[]) private history;
     mapping(bytes32 => bool) public executed; // opId => już wykonana
     bytes16[] private ids;
 
@@ -54,6 +66,7 @@ contract FilmAccess {
         ids.push(assetId);
         bytes32 opId = keccak256(abi.encode(address(this), "ISSUE", assetId));
         executed[opId] = true;
+        _log(OpType.ISSUE, assetId, address(0), to, opId);
         emit Issued(assetId, to, opId, film);
     }
 
@@ -65,6 +78,7 @@ contract FilmAccess {
 
         address from = t.owner;
         t.owner = to;
+        _log(OpType.TRANSFER, assetId, from, to, opId);
         emit Transferred(assetId, from, to, opId);
     }
 
@@ -74,6 +88,7 @@ contract FilmAccess {
         Ticket storage t = _authorize(assetId, nonce, opId, signature);
 
         t.status = Status.REDEEMED; // właściciel pozostaje bez zmian
+        _log(OpType.REDEEM, assetId, t.owner, address(0), opId);
         emit Redeemed(assetId, t.owner, opId);
     }
 
@@ -104,11 +119,16 @@ contract FilmAccess {
         return tickets[assetId].status;
     }
 
+    function getHistory(bytes16 assetId) external view returns (Op[] memory) {
+        return history[assetId];
+    }
+
     function allAssets() external view returns (bytes16[] memory) {
         return ids;
     }
 
     // --------------------------------------------------------------- internal
+    /// Wspólne reguły dla TRANSFER i REDEEM. Kolejność sprawdzeń daje czytelny powód odrzucenia.
     function _authorize(bytes16 assetId, uint64 nonce, bytes32 opId, bytes calldata signature)
         private
         returns (Ticket storage t)
@@ -125,6 +145,12 @@ contract FilmAccess {
 
         executed[opId] = true;
         t.nonce += 1;
+    }
+
+    function _log(OpType opType, bytes16 assetId, address from, address to, bytes32 opId) private {
+        history[assetId].push(
+            Op(opType, assetId, from, to, opId, uint64(block.number), uint64(block.timestamp))
+        );
     }
 
     function _typed(bytes32 structHash) private view returns (bytes32) {
