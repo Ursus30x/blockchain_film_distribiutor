@@ -33,6 +33,9 @@ Operacje: `issue` (wydanie biletu), `transfer` (przekazanie), `redeem` (wykorzys
   (lokalnie) i przekazuje je do kontraktu przez konto relayera.
 * **`verify.py`** — niezależny weryfikator (R10). Nie importuje kodu aplikacji, czyta stan i historię
   bezpośrednio z kontraktu przez **inny punkt RPC** (`RPC_URL_2`, publiczny węzeł Base).
+* Lokalnie trzymane są tylko: zaszyfrowane klucze użytkowników (`wallets/`), indeks etykiet
+  A1..A5 → uuid i zapisane podpisane operacje (`data/`). **Nie są źródłem prawdy** — stan zawsze
+  czytany jest z łańcucha.
 
 ## Instalacja
 
@@ -62,6 +65,8 @@ python cli.py deploy                 # NOWY kontrakt = czysty stan (0 aktywów),
 python cli.py info                   # RPC, adres kontraktu, saldo relayera
 ```
 
+`deploy` czyści też `data/` (etykiety i operacje z poprzedniego wdrożenia). Portfele zostają.
+
 ## Polecenia
 
 | polecenie | opis |
@@ -77,6 +82,14 @@ python cli.py info                   # RPC, adres kontraktu, saldo relayera
 | `python cli.py history A1` | pełna historia operacji (R9) |
 | `python cli.py list` | wszystkie bilety w kontrakcie |
 | `python verify.py <uuid> --expect-owner charlie --expect-status REDEEMED` | niezależna weryfikacja (R10) |
+
+Zamiast etykiety `A1` można podać uuid. Opcja globalna `--rpc 2` (np. `python cli.py --rpc 2 show A1`)
+wymusza drugi punkt RPC; gdy RPC nr 1 nie odpowiada, CLI samo przełącza się na nr 2.
+
+**Wynik każdej operacji** jest wypisywany jako `>>> SUCCESS` albo `>>> REJECTED  powód: ...`,
+z hashem transakcji i linkiem do Blockscout, a zaraz po nim — aktualny stan aktywa odczytany z łańcucha.
+Operacje odrzucane **też są wysyłane do łańcucha**: odrzuca je kontrakt (transakcja ze `status=0`
+widoczna w explorerze), a nie klient. Powód odrzucenia pochodzi z `require(...)` w kontrakcie.
 
 ## Scenariusz testów T1–T10
 
@@ -94,3 +107,49 @@ python cli.py info                   # RPC, adres kontraktu, saldo relayera
 | T10 | `python verify.py <uuid A3> --expect-owner charlie --expect-status REDEEMED` | `WERYFIKACJA: PASS` przez `https://sepolia.base.org` |
 
 Całość można przećwiczyć skryptem `./demo_t1_t10.sh` (wdraża nowy kontrakt).
+
+### Co pokazać przy T7
+
+* **Gdzie jest klucz:** `python cli.py users` → `wallets/alice.json` — standardowy keystore Ethereum
+  zaszyfrowany (scrypt + AES) hasłem Alice. Klucz jest odszyfrowywany tylko na chwilę podpisu
+  (`unlock()` w [core.py](core.py)) i nigdy nie jest wysyłany. Do łańcucha trafia wyłącznie podpis.
+  Relayer/administrator ma w `.env` tylko własny klucz. Katalog `wallets/` jest w `.gitignore`
+  i można go przenieść poza projekt (`WALLET_DIR=/ścieżka`).
+* **Jak weryfikowany jest podpis:** w kontrakcie [FilmAccess.sol](contracts/FilmAccess.sol):
+  `transferDigest()` / `redeemDigest()` budują skrót EIP-712 z `(assetId, to, nonce)` oraz domeny
+  (nazwa, chainId, adres kontraktu), `_recover()` odzyskuje adres podpisującego przez `ecrecover`
+  (odrzuca podpisy z wysokim `s`), a `_authorize()` wymaga, żeby był nim aktualny `owner`.
+
+## Jak spełnione są wymagania i kto za nie odpowiada
+
+| wymaganie | realizacja | własny kod / infrastruktura |
+|---|---|---|
+| R1 | `issue()` — nowy bilet z unikalnym `uuid` (odrzuca istniejące id), status `ACTIVE` | kontrakt |
+| R2 | `getTicket()` / `ownerOf()` — jeden właściciel w stanie kontraktu | kontrakt |
+| R3 | `transfer()` zmienia `owner` na odbiorcę | kontrakt |
+| R4 | `_authorize()`: podpis musi pochodzić od aktualnego właściciela, inaczej `revert` | kontrakt |
+| R5 | `redeem()` ustawia `REDEEMED`, właściciel bez zmian | kontrakt |
+| R6 | `_authorize()` wymaga `ACTIVE` — `asset already redeemed` | kontrakt |
+| R7 | podpis EIP-712 kluczem właściciela (secp256k1); klucz tylko w zaszyfrowanym portfelu użytkownika | kontrakt + klient; kryptografia `ecrecover` — EVM |
+| R8 | `executed[opId]` + `nonce` biletu: ta sama podpisana operacja przechodzi tylko raz | kontrakt |
+| R9 | historia `Op[]` per bilet w kontrakcie (typ, uuid, from, to, `opId`, blok, czas) + zdarzenia | kontrakt; trwałość — blockchain |
+| R10 | `verify.py` czyta stan przez inny punkt RPC i odtwarza historię; trzecie źródło: Blockscout | weryfikator; niezależność danych — sieć Base |
+
+`opId` to skrót EIP-712 podpisanej operacji (dla ISSUE: `keccak256(kontrakt, "ISSUE", uuid)`), więc
+jest unikalny i jednocześnie jest tym, co podpisał właściciel.
+
+Infrastruktura blockchaina zapewnia: replikację i trwałość stanu, konsensus/kolejność transakcji
+oraz dostęp przez wielu niezależnych dostawców RPC. Reguły biznesowe (kto może co zrobić, statusy,
+podpisy na poziomie operacji, replay, historia) są w naszym kontrakcie.
+
+## Struktura
+
+```
+contracts/FilmAccess.sol    kontrakt (Solidity 0.8.28)
+contracts/FilmAccess.json   ABI + bytecode
+compile_contract.py         kompilacja kontraktu (py-solc-x)
+core.py                     konfiguracja, portfele, podpisy, wysyłka transakcji
+cli.py                      interfejs CLI
+verify.py                   niezależny weryfikator (R10)
+demo_t1_t10.sh              próba generalna T1–T10
+```
