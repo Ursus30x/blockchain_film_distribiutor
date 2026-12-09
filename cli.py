@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from core import (DATA_DIR, OP_TYPES, OPS_DIR, ZERO, Chain, CliError, alias_of, create_user, list_users,
                   name_of, parse_asset, resolve_address, save_alias, short_url, unlock, uuid_str,
                   wallet_path)
+from player import play_film
 
 EXIT_REJECTED = 2
 
@@ -169,7 +170,15 @@ def cmd_transfer(chain: Chain, args) -> int:
 def cmd_redeem(chain: Chain, args) -> int:
     asset_id = parse_asset(args.asset)
     print(f"REDEEM {args.asset}")
-    return _submit(chain, _signed_or_unsigned(chain, args, "REDEEM", asset_id, None), asset_id, args)
+    code = _submit(chain, _signed_or_unsigned(chain, args, "REDEEM", asset_id, None), asset_id, args)
+    if code == 0 and getattr(args, "play", False) and not getattr(args, "sign_only", False):
+        play_film(chain.ticket(asset_id)["film"], getattr(args, "video", None))
+    return code
+
+
+def cmd_watch(chain: Chain, args) -> int:
+    args.play = True
+    return cmd_redeem(chain, args)
 
 
 def cmd_submit(chain: Chain, args) -> int:
@@ -229,8 +238,13 @@ def build_parser() -> argparse.ArgumentParser:
         s.set_defaults(fn=fn)
     sub.add_parser("list", help="wszystkie aktywa").set_defaults(fn=cmd_list)
 
-    for name, fn in (("transfer", cmd_transfer), ("redeem", cmd_redeem)):
-        s = sub.add_parser(name, help=f"{name.upper()} podpisany przez użytkownika")
+    for name, fn in (("transfer", cmd_transfer), ("redeem", cmd_redeem), ("watch", cmd_watch)):
+        helptext = (
+            "REDEEM + odtworzenie filmu w OpenCV po potwierdzeniu on-chain"
+            if name == "watch"
+            else f"{name.upper()} podpisany przez użytkownika"
+        )
+        s = sub.add_parser(name, help=helptext)
         s.add_argument("asset")
         if name == "transfer":
             s.add_argument("to", help="użytkownik lub adres odbiorcy")
@@ -239,6 +253,10 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--nonce", type=int, help="nonce operacji (domyślnie bieżący z łańcucha)")
         s.add_argument("--save", help="plik na podpisaną operację (domyślnie data/ops/...)")
         s.add_argument("--sign-only", action="store_true", help="tylko podpisz, nie wysyłaj")
+        if name == "redeem":
+            s.add_argument("--play", action="store_true", help="odtwórz film po udanym REDEEM")
+        if name in ("redeem", "watch"):
+            s.add_argument("--video", help="ścieżka do pliku wideo (domyślnie szuka w films/)")
         s.set_defaults(fn=fn)
 
     s = sub.add_parser("submit", help="wyślij ponownie zapisaną podpisaną operację")

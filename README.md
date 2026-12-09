@@ -78,6 +78,7 @@ python cli.py info                   # RPC, adres kontraktu, saldo relayera
 | `python cli.py transfer A1 bob --unsigned` | TRANSFER bez podpisu (do T7) |
 | `python cli.py transfer A1 bob --as alice --save plik.json` | zapis dokładnej podpisanej operacji |
 | `python cli.py redeem A1 --as bob` | REDEEM podpisany kluczem Boba |
+| `python cli.py watch A1 --as bob` | REDEEM + odtworzenie filmu w oknie OpenCV (lub `redeem ... --play`, opcjonalnie `--video <plik>`) |
 | `python cli.py submit plik.json` | ponowne wysłanie zapisanej operacji bez nowego podpisu (T8) |
 | `python cli.py history A1` | pełna historia operacji (R9) |
 | `python cli.py list` | wszystkie bilety w kontrakcie |
@@ -150,6 +151,7 @@ contracts/FilmAccess.json   ABI + bytecode
 compile_contract.py         kompilacja kontraktu (py-solc-x)
 core.py                     konfiguracja, portfele, podpisy, wysyłka transakcji
 cli.py                      interfejs CLI
+player.py                   odtwarzacz wideo (OpenCV) uruchamiany po REDEEM (pliki w films/)
 verify.py                   niezależny weryfikator (R10)
 demo_t1_t10.sh              próba generalna T1–T10
 ```
